@@ -32,15 +32,14 @@ async def test():
 
         # 1. Users
         users = []
-
-        for name in names:
+        for i, name in enumerate(names):
             user = await create_user_service(
                 session,
                 UserCreate(
-                    username=f"{name}_test_3_login",
+                    email=f"{name.lower()}_test_3@example.com",
+                    username=f"{name}_test_3",
                     password="123",
-                    username=f"{name}_test_3"
-                )
+                ),
             )
             users.append(user)
 
@@ -49,77 +48,66 @@ async def test():
             session,
             EventCreate(
                 title="Dinner_3",
-                owner_id=users[0].id
-            )
+                owner_id=users[0].id,
+            ),
         )
-
         print("EVENT:", event.id, event.title)
 
         # 3. Members
         members = []
-
         for i, user in enumerate(users):
-            p = await create_member_service(
+            member = await create_member_service(
                 session,
                 MemberCreate(
                     event_id=event.id,
                     user_id=user.id,
-                    display_name=names[i]
-                )
+                    display_name=names[i],
+                ),
             )
-            members.append(p)
+            members.append(member)
 
         # 4. Expenses
         expenses = []
-
         for _ in range(10):
             payer = random.choice(members)
             amount = random.randint(100, 2000)
-
             expense = await create_expense_service(
                 session,
                 ExpenseCreate(
                     event_id=event.id,
                     payer_id=payer.id,
                     amount=amount,
-                    description="Random expense"
-                )
+                    description="Random expense",
+                ),
             )
-
             expenses.append(expense)
 
-        # 5. Splits
+        # 5. Splits (поровну между всеми)
         for expense in expenses:
             split_amount = round(expense.amount / len(members), 2)
-
             for m in members:
                 await create_split_service(
                     session,
                     SplitCreate(
                         expense_id=expense.id,
                         member_id=m.id,
-                        amount=split_amount
-                    )
+                        amount=split_amount,
+                    ),
                 )
 
-        # 6. BALANCES
-        balances = await calculate_event_balances_service(
-            session,
-            event.id
-        )
-
+        # 6. Balances
+        balances = await calculate_event_balances_service(session, event.id)
         print("\nBALANCES:")
         for _, data in balances.items():
             print(
                 data["name"],
                 "paid =", data["paid"],
                 "owed =", data["owed"],
-                "balance =", data["balance"]
+                "balance =", data["balance"],
             )
 
-        # 7. SETTLEMENTS
+        # 7. Settlements
         settlements = calculate_settlements(balances)
-
         print("\nSETTLEMENTS:")
         for s in settlements:
             print(f'{s["from"]} -> {s["to"]} : {s["amount"]}')

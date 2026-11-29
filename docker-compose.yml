@@ -26,7 +26,8 @@ services:
       - .env
     volumes:
       - .:/app
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    environment:
+      - ENV=${ENV:-development}
 
 volumes:
   postgres_data:

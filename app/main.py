@@ -1,7 +1,12 @@
 from fastapi import FastAPI
-from app.api.routers.auth.sign_in import router as auth_router
-from app.api.routers.auth.sign_up import router as sign_up_router
-from app.api.routers.auth.google_auth import router as google_auth_router
+#from app.api.routers.auth.sign_in import router as auth_router
+#from app.api.routers.auth.sign_up import router as sign_up_router
+#from app.api.routers.auth.google_auth import router as google_auth_router
+
+from app.api.routes.auth_sing_in import router as auth_router
+from app.api.routes.auth_sing_up import router as sign_up_router
+from app.api.routes.auth_google import router as google_auth_router
+
 from app.api.routes.users import router as users_router
 from app.api.routes.events import router as events_router
 from app.api.routes.expenses import router as expenses_router

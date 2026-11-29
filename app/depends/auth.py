@@ -38,5 +38,3 @@ async def get_current_user(
     
     return user
 
-Authorization = get_current_user
-AuthorizationRefresh = get_current_user  # Для refresh будет отдельная логика

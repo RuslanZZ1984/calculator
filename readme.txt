@@ -12,12 +12,26 @@
 
 ## Быстрый старт с Docker
 
+docker compose down -v          # снести всё, включая БД
+docker compose up -d            # поднять с нуля
+docker compose logs -f app      # смотреть, как entrypoint накатывает миграции
+
+docker compose up -d --force-recreate app
 1. Скопируйте настройки: `cp .env.example .env`
-2. Запустите: `docker-compose up -d`
+2. Запустите: `docker compose up -d`
+
+с логами: docker compose logs -f app
+
+С билдом docker compose up -d --build
 3. Примените миграции: `docker exec -it calculator-app-1 alembic upgrade head`
 4. Откройте: http://localhost:8005/docs
 
-Остановка: `docker-compose down`
+
+логи:
+docker compose logs -f app
+
+
+Остановка: `docker compose down`
 
 ## Локальный запуск (без Docker)
 
@@ -31,6 +45,15 @@ venv\scripts\activate
 
 Проверяем при запуске (python --version), должно быть
 Python 3.12.x
+
+Для линукс - устанавливаем venv
+sudo apt install python3.12-venv -y
+
+создаём виртуальное окружение
+python3 -m venv venv
+
+активируем
+source venv/bin/activate
 
 Устанавливаем библиотеки:
 pip install -r requirements.txt

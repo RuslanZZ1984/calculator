@@ -1,0 +1,1798 @@
+/home/browser/projects/calculator/.env
+# Database configuration
+DB_HOST=db
+DB_PORT=5432
+DB_NAME=calculator_db
+DB_USER=calculator_user
+DB_PASSWORD=calculator_pass
+
+# Application configuration
+# APP_PORT=8000
+
+/home/browser/projects/calculator/docker-compose.yml
+services:
+  db:
+    image: postgres:16.2
+    environment:
+      POSTGRES_USER: calculator_user
+      POSTGRES_PASSWORD: calculator_pass
+      POSTGRES_DB: calculator_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U calculator_user"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    ports:
+      - "8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    volumes:
+      - .:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+volumes:
+  postgres_data:
+
+/home/browser/projects/calculator/Dockerfile
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+# Делаем entrypoint исполняемым
+RUN chmod +x entrypoint.sh
+
+# Запускаем через entrypoint
+CMD ["./entrypoint.sh"]
+
+/home/browser/projects/calculator/entrypoint.sh
+#!/bin/sh
+
+# Применяем миграции
+alembic upgrade head
+
+# Запускаем приложение (используем порт из переменной Render $PORT)
+exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}
+
+/home/browser/projects/calculator/requirements.txt
+fastapi==0.110.0
+uvicorn==0.29.0
+
+sqlalchemy==2.0.29
+asyncpg==0.29.0
+
+pydantic==2.6.4
+pydantic-settings==2.2.1
+
+psycopg2-binary==2.9.9
+
+alembic==1.13.1
+
+python-dotenv==1.0.1
+fastapi-jwt-auth==0.5.0
+passlib==1.7.4
+python-multipart==0.0.9
+
+python-jose[cryptography]
+email-validator
+
+python-dotenv==1.0.1
+passlib==1.7.4
+python-multipart==0.0.9
+
+/home/browser/projects/calculator/app/main.py
+from fastapi import FastAPI
+#from app.api.routers.auth.sign_in import router as auth_router
+#from app.api.routers.auth.sign_up import router as sign_up_router
+#from app.api.routers.auth.google_auth import router as google_auth_router
+
+from app.api.routes.auth_sing_in import router as auth_router
+from app.api.routes.auth_sing_up import router as sign_up_router
+from app.api.routes.auth_google import router as google_auth_router
+
+from app.api.routes.users import router as users_router
+from app.api.routes.events import router as events_router
+from app.api.routes.expenses import router as expenses_router
+from app.api.routes.members import router as members_router
+from app.api.routes.splits import router as splits_router
+from app.api.routes.balances import router as balances_router
+from app.api.routes.settlements import router as settlements_router
+
+app = FastAPI(
+    title="Expense Tracker",
+    version="0.1.0",
+    openapi_url="/openapi.json"
+)
+
+app.include_router(auth_router)
+app.include_router(sign_up_router)
+app.include_router(google_auth_router)
+app.include_router(users_router)
+app.include_router(events_router)
+app.include_router(expenses_router)
+app.include_router(members_router)
+app.include_router(splits_router)
+app.include_router(balances_router)
+app.include_router(settlements_router)
+
+/home/browser/projects/calculator/scripts/test_db.py
+import asyncio
+import random
+
+from app.db.session import AsyncSessionLocal
+
+from app.schemas.user import UserCreate
+from app.schemas.event import EventCreate
+from app.schemas.member import MemberCreate
+from app.schemas.expense import ExpenseCreate
+from app.schemas.split import SplitCreate
+
+from app.services.settlement_service import calculate_settlements
+from app.services.user import create_user_service
+from app.services.event import create_event_service
+from app.services.member import create_member_service
+from app.services.expense import create_expense_service
+from app.services.split import create_split_service
+from app.services.balance import calculate_event_balances_service
+
+
+names = [
+    "Ruslan", "Svetlana", "Anton", "Maria",
+    "Ivan", "Olga", "Pavel", "Elena",
+    "Dmitry", "Nastya", "Kirill", "Oleg",
+    "Anna", "Sergey", "Yulia", "Maxim",
+    "Irina", "Viktor", "Airat", "Roman"
+]
+
+
+async def test():
+    async with AsyncSessionLocal() as session:
+
+        # 1. Users
+        users = []
+
+        for name in names:
+            user = await create_user_service(
+                session,
+                UserCreate(
+                    username=f"{name}_test_3_login",
+                    password="123",
+                    username=f"{name}_test_3"
+                )
+            )
+            users.append(user)
+
+        # 2. Event
+        event = await create_event_service(
+            session,
+            EventCreate(
+                title="Dinner_3",
+                owner_id=users[0].id
+            )
+        )
+
+        print("EVENT:", event.id, event.title)
+
+        # 3. Members
+        members = []
+
+        for i, user in enumerate(users):
+            p = await create_member_service(
+                session,
+                MemberCreate(
+                    event_id=event.id,
+                    user_id=user.id,
+                    display_name=names[i]
+                )
+            )
+            members.append(p)
+
+        # 4. Expenses
+        expenses = []
+
+        for _ in range(10):
+            payer = random.choice(members)
+            amount = random.randint(100, 2000)
+
+            expense = await create_expense_service(
+                session,
+                ExpenseCreate(
+                    event_id=event.id,
+                    payer_id=payer.id,
+                    amount=amount,
+                    description="Random expense"
+                )
+            )
+
+            expenses.append(expense)
+
+        # 5. Splits
+        for expense in expenses:
+            split_amount = round(expense.amount / len(members), 2)
+
+            for m in members:
+                await create_split_service(
+                    session,
+                    SplitCreate(
+                        expense_id=expense.id,
+                        member_id=m.id,
+                        amount=split_amount
+                    )
+                )
+
+        # 6. BALANCES
+        balances = await calculate_event_balances_service(
+            session,
+            event.id
+        )
+
+        print("\nBALANCES:")
+        for _, data in balances.items():
+            print(
+                data["name"],
+                "paid =", data["paid"],
+                "owed =", data["owed"],
+                "balance =", data["balance"]
+            )
+
+        # 7. SETTLEMENTS
+        settlements = calculate_settlements(balances)
+
+        print("\nSETTLEMENTS:")
+        for s in settlements:
+            print(f'{s["from"]} -> {s["to"]} : {s["amount"]}')
+
+if __name__ == "__main__":
+    asyncio.run(test())
+
+/home/browser/projects/calculator/app/api/deps.py
+from app.db.session import AsyncSessionLocal
+
+async def get_db():
+    async with AsyncSessionLocal() as session:
+        yield session
+        
+/home/browser/projects/calculator/app/api/routes/auth_google.py
+from fastapi import APIRouter, HTTPException, status
+
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+@router.post("/sign-in/googleAuth")
+async def google_auth():
+    """
+    Заглушка. Реализуем позже.
+    """
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Google auth is not implemented yet",
+    )
+
+/home/browser/projects/calculator/app/api/routes/auth_sing_in.py
+from fastapi import APIRouter, Depends, Response, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+
+from app.core.security import (
+    verify_password,
+    create_access_token,
+    create_refresh_token,
+    decode_access_token,
+)
+from app.db.session import get_db
+from app.db.models import User
+from app.schemas.auth import SignInRequest
+from app.schemas.user import UserResponse
+
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+def set_token_cookies(response: Response, access_token: str, refresh_token: str | None = None) -> None:
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        secure=False,
+        samesite="lax",
+        max_age=30 * 60,
+    )
+    if refresh_token:
+        response.set_cookie(
+            key="refresh_token",
+            value=refresh_token,
+            httponly=True,
+            secure=False,
+            samesite="lax",
+            max_age=7 * 24 * 60 * 60,
+        )
+
+
+@router.post("/sign-in", response_model=UserResponse)
+async def sign_in(
+    response: Response,
+    login_data: SignInRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(User).where(User.email == login_data.email))
+    user = result.scalar_one_or_none()
+
+    if not user or not verify_password(login_data.password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Wrong email or password",
+        )
+
+    access_token = create_access_token(data={"sub": str(user.id)})
+    refresh_token = create_refresh_token(data={"sub": str(user.id)})
+    set_token_cookies(response, access_token, refresh_token)
+
+    return user
+
+
+@router.post("/sign-in/refresh", response_model=UserResponse)
+async def refresh_tokens(
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    refresh_token = request.cookies.get("refresh_token")
+    if not refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token not found",
+        )
+
+    payload = decode_access_token(refresh_token)
+    if not payload or not payload.get("sub"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token",
+        )
+
+    result = await db.execute(select(User).where(User.id == int(payload["sub"])))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found",
+        )
+
+    access_token = create_access_token(data={"sub": str(user.id)})
+    new_refresh = create_refresh_token(data={"sub": str(user.id)})
+    set_token_cookies(response, access_token, new_refresh)
+
+    return user
+
+
+@router.delete("/sign-out", status_code=status.HTTP_204_NO_CONTENT)
+async def sign_out(response: Response):
+    response.delete_cookie("access_token")
+    response.delete_cookie("refresh_token")
+    return None
+
+/home/browser/projects/calculator/app/api/routes/auth_sing_up.py
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+
+from app.core.security import get_password_hash
+from app.db.session import get_db
+from app.db.models import User
+from app.schemas.auth import SignUpRequest
+from app.schemas.user import UserResponse
+
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+@router.post(
+    "/sign-up",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def sign_up(
+    user_data: SignUpRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(User).where(User.email == user_data.email))
+    if result.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered",
+        )
+
+    result = await db.execute(select(User).where(User.username == user_data.username))
+    if result.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username already taken",
+        )
+
+    new_user = User(
+        email=user_data.email,
+        login=user_data.username,
+        username=user_data.username,
+        hashed_password=get_password_hash(user_data.password),
+    )
+    db.add(new_user)
+    await db.commit()
+    await db.refresh(new_user)
+
+    return new_user
+
+/home/browser/projects/calculator/app/api/routes/balances.py
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_session
+
+from app.services.split_rebuilder import (
+    rebuild_event_splits_service
+)
+
+from app.services.balance import (
+    calculate_event_balances_service
+)
+
+from app.schemas.balance import (
+    BalanceResponse,
+    BalanceItem
+)
+
+router = APIRouter(
+    prefix="/finance",
+    tags=["Finance"]
+)
+
+
+@router.get(
+    "/balances/{event_id}",
+    response_model=BalanceResponse
+)
+async def get_balances(
+    event_id: int,
+    session: AsyncSession = Depends(get_session),
+):
+
+    # 1. Пересчитываем splits
+    await rebuild_event_splits_service(
+        session,
+        event_id
+    )
+
+    # 2. Считаем balances
+    balances = await calculate_event_balances_service(
+        session,
+        event_id
+    )
+
+    # 3. Формируем response
+    result = [
+        BalanceItem(
+            member_id=pid,
+            name=data["name"],
+            paid=data["paid"],
+            owed=data["owed"],
+            balance=data["balance"],
+        )
+        for pid, data in balances.items()
+    ]
+
+    return BalanceResponse(
+        event_id=event_id,
+        balances=result
+    )
+
+/home/browser/projects/calculator/app/api/routes/events.py
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing import List
+
+from app.db.session import get_session
+from app.schemas.event import EventCreate, EventRead
+from app.services.event import create_event_service, get_events_service, get_event_service, get_user_events_service
+from app.crud.event import get_event_by_id
+from app.depends.auth import get_current_user
+from app.db.models import User, Event
+
+router = APIRouter(prefix="/events", tags=["Events"])
+
+# Все эндпоинты событий требуют авторизацию
+@router.get("/", response_model=List[EventRead])
+async def get_events(
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Get all events (только для авторизованных)"""
+    return await get_events_service(session)
+
+@router.post("/", response_model=EventRead)
+async def create_event(
+    data: EventCreate,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Create new event (только для авторизованных)"""
+    # Автоматически устанавливаем owner_id = текущий пользователь
+    data.owner_id = current_user.id
+    return await create_event_service(session, data)
+
+@router.get("/{event_id}", response_model=EventRead)
+async def get_event(
+    event_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Get event by ID (только для авторизованных)"""
+    event = await get_event_service(session, event_id)
+    if not event:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found"
+        )
+    return event
+
+@router.get("/user/{user_id}", response_model=List[EventRead])
+async def get_user_events(
+    user_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Get user's events (только для авторизованных)"""
+    # Проверяем, что пользователь запрашивает свои события или он админ
+    if current_user.id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only view your own events"
+        )
+    return await get_user_events_service(session, user_id)
+
+/home/browser/projects/calculator/app/api/routes/expenses.py
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing import List
+
+from app.db.session import get_session
+from app.schemas.expense import ExpenseCreate, ExpenseRead
+from app.services.expense import create_expense_service, get_expenses_service, get_event_expenses_service
+from app.depends.auth import get_current_user
+from app.db.models import User
+
+router = APIRouter(prefix="/expenses", tags=["Expenses"])
+
+@router.get("/", response_model=List[ExpenseRead])
+async def get_expenses(
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    return await get_expenses_service(session)
+
+@router.post("/", response_model=ExpenseRead)
+async def create_expense(
+    data: ExpenseCreate,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    return await create_expense_service(session, data)
+
+@router.get("/event/{event_id}", response_model=List[ExpenseRead])
+async def get_event_expenses(
+    event_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    return await get_event_expenses_service(session, event_id)
+
+/home/browser/projects/calculator/app/api/routes/members.py
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing import List
+
+from app.db.session import get_session
+from app.schemas.member import MemberCreate, MemberRead
+from app.services.member import create_member_service, get_members_service, get_event_members_service
+from app.depends.auth import get_current_user
+from app.db.models import User
+
+router = APIRouter(prefix="/members", tags=["Members"])
+
+@router.get("/", response_model=List[MemberRead])
+async def get_members(
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    return await get_members_service(session)
+
+@router.post("/", response_model=MemberRead)
+async def create_member(
+    data: MemberCreate,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    return await create_member_service(session, data)
+
+@router.get("/event/{event_id}", response_model=List[MemberRead])
+async def get_event_members(
+    event_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    return await get_event_members_service(session, event_id)
+
+/home/browser/projects/calculator/app/api/routes/settlements.py
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_session
+
+from app.schemas.settlement import (
+    SettlementResponse,
+    SettlementItem
+)
+
+from app.services.balance import (
+    calculate_event_balances_service
+)
+
+from app.services.settlement_service import (
+    calculate_settlements
+)
+
+router = APIRouter(
+    prefix="/settlements",
+    tags=["Settlements"]
+)
+
+
+@router.get("/{event_id}", response_model=SettlementResponse)
+async def get_settlements(
+    event_id: int,
+    session: AsyncSession = Depends(get_session),
+):
+
+    # 1. Получаем balances
+    balances = await calculate_event_balances_service(
+        session,
+        event_id
+    )
+
+    # 2. Считаем settlements
+    settlements = calculate_settlements(balances)
+
+    # 3. Формируем response schema
+    result = [
+        SettlementItem(
+            from_user=s["from"],
+            to_user=s["to"],
+            amount=s["amount"],
+        )
+        for s in settlements
+    ]
+
+    return SettlementResponse(
+        event_id=event_id,
+        settlements=result
+    )
+
+/home/browser/projects/calculator/app/api/routes/splits.py
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_session
+from app.schemas.split import SplitCreate, SplitRead
+from app.services.split import create_split_service
+
+router = APIRouter(prefix="/splits", tags=["Splits"])
+
+
+@router.get("/")
+async def get_splits():
+    return {"message": "Splits endpoint"}
+
+
+@router.post
+async def create_split(
+    data: SplitCreate,
+    session: AsyncSession = Depends(get_session)
+):
+    return await create_split_service(session, data)
+
+/home/browser/projects/calculator/app/api/routes/users.py
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_session
+from app.schemas.user import UserCreate, UserResponse
+from app.services.user import create_user_service
+from app.crud.user import get_all_users
+from app.depends.auth import get_current_user
+from app.db.models import User
+
+router = APIRouter(prefix="/users", tags=["Users"])
+
+# Защищённые эндпоинты - требуют авторизацию
+@router.post("/", response_model=UserResponse)
+async def create_user(
+    data: UserCreate,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),  # Добавили защиту
+):
+    # Только авторизованные пользователи могут создавать новых пользователей
+    return await create_user_service(session, data)
+
+@router.get("/", response_model=list[UserResponse])
+async def get_users(
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),  # Добавили защиту
+):
+    # Только авторизованные пользователи могут видеть список пользователей
+    return await get_all_users(session)
+
+/home/browser/projects/calculator/app/core/config.py
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    db_host: str
+    db_port: int
+    db_name: str
+    db_user: str
+    db_password: str
+
+    SECRET_KEY: str = "your-secret-key-change-this-in-production"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    @property
+    def database_url_async(self) -> str:
+        return (
+            f"postgresql+asyncpg://{self.db_user}:{self.db_password}"
+            f"@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
+
+    @property
+    def database_url_sync(self) -> str:
+        return (
+            f"postgresql://{self.db_user}:{self.db_password}"
+            f"@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
+
+settings = Settings()
+
+/home/browser/projects/calculator/app/core/security.py
+from datetime import datetime, timedelta
+from typing import Optional
+from jose import JWTError, jwt
+from passlib.context import CryptContext
+from app.core.config import settings
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return pwd_context.verify(plain_password, hashed_password)
+
+def get_password_hash(password: str) -> str:
+    return pwd_context.hash(password)
+
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+    to_encode = data.copy()
+    if expires_delta:
+        expire = datetime.utcnow() + expires_delta
+    else:
+        expire = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    to_encode.update({"exp": expire})
+    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm="HS256")
+    return encoded_jwt
+
+def decode_access_token(token: str) -> Optional[dict]:
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
+        return payload
+    except JWTError:
+        return None
+
+def create_refresh_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+    to_encode = data.copy()
+    if expires_delta:
+        expire = datetime.utcnow() + expires_delta
+    else:
+        expire = datetime.utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    to_encode.update({"exp": expire})
+    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm="HS256")
+    return encoded_jwt
+
+/home/browser/projects/calculator/app/crud/balance.py
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db.models import Expense, ExpenseSplit, EventMember
+
+async def get_balances_by_event(db: AsyncSession, event_id: int):
+    # Получаем всех участников события
+    members_result = await db.execute(
+        select(EventMember).where(EventMember.event_id == event_id)
+    )
+    members = members_result.scalars().all()
+    
+    balances = []
+    for member in members:
+        # Сумма расходов, которые заплатил участник
+        paid_result = await db.execute(
+            select(func.sum(Expense.amount)).where(
+                Expense.event_id == event_id,
+                Expense.payer_id == member.id
+            )
+        )
+        paid = paid_result.scalar() or 0.0
+        
+        # Сумма расходов, которые должен участник (его доля)
+        owed_result = await db.execute(
+            select(func.sum(ExpenseSplit.amount)).where(
+                ExpenseSplit.member_id == member.id
+            )
+        )
+        owed = owed_result.scalar() or 0.0
+        
+        balances.append({
+            "member_id": member.id,
+            "name": member.display_name,
+            "paid": float(paid),
+            "owed": float(owed),
+            "balance": float(paid - owed)
+        })
+    
+    return balances
+
+/home/browser/projects/calculator/app/crud/event.py
+from sqlalchemy import select, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db.models import Event
+
+async def get_events(db: AsyncSession):
+    result = await db.execute(select(Event))
+    return result.scalars().all()
+
+async def get_event_by_id(db: AsyncSession, event_id: int):
+    result = await db.execute(select(Event).where(Event.id == event_id))
+    return result.scalar_one_or_none()
+
+async def get_events_by_user(db: AsyncSession, user_id: int):
+    result = await db.execute(select(Event).where(Event.owner_id == user_id))
+    return result.scalars().all()
+
+async def delete_event(db: AsyncSession, event_id: int):
+    await db.execute(delete(Event).where(Event.id == event_id))
+    await db.commit()
+
+async def create_event(db: AsyncSession, event_data):
+    event = Event(
+        title=event_data.title,
+        owner_id=event_data.owner_id
+    )
+    db.add(event)
+    await db.commit()
+    await db.refresh(event)
+    return event
+
+async def update_event(db: AsyncSession, event_id: int, event_data):
+    event = await get_event_by_id(db, event_id)
+    if event:
+        event.title = event_data.title
+        await db.commit()
+        await db.refresh(event)
+    return event
+
+/home/browser/projects/calculator/app/crud/expense.py
+from sqlalchemy import select, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db.models import Expense
+
+async def get_expenses(db: AsyncSession):
+    result = await db.execute(select(Expense))
+    return result.scalars().all()
+
+async def get_expense_by_id(db: AsyncSession, expense_id: int):
+    result = await db.execute(select(Expense).where(Expense.id == expense_id))
+    return result.scalar_one_or_none()
+
+async def get_expenses_by_event(db: AsyncSession, event_id: int):
+    result = await db.execute(select(Expense).where(Expense.event_id == event_id))
+    return result.scalars().all()
+
+async def delete_expenses_by_event(db: AsyncSession, event_id: int):
+    await db.execute(delete(Expense).where(Expense.event_id == event_id))
+    await db.commit()
+
+async def create_expense(db: AsyncSession, expense_data):
+    expense = Expense(**expense_data.model_dump())
+    db.add(expense)
+    await db.commit()
+    await db.refresh(expense)
+    return expense
+
+/home/browser/projects/calculator/app/crud/member.py
+from sqlalchemy import select, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db.models import EventMember
+
+async def get_members(db: AsyncSession):
+    result = await db.execute(select(EventMember))
+    return result.scalars().all()
+
+async def get_member_by_id(db: AsyncSession, member_id: int):
+    result = await db.execute(select(EventMember).where(EventMember.id == member_id))
+    return result.scalar_one_or_none()
+
+async def get_members_by_event(db: AsyncSession, event_id: int):
+    result = await db.execute(select(EventMember).where(EventMember.event_id == event_id))
+    return result.scalars().all()
+
+async def get_event_members(db: AsyncSession, event_id: int):
+    return await get_members_by_event(db, event_id)
+
+async def delete_members_by_event(db: AsyncSession, event_id: int):
+    await db.execute(delete(EventMember).where(EventMember.event_id == event_id))
+    await db.commit()
+
+async def create_member(db: AsyncSession, member_data):
+    member = EventMember(**member_data.model_dump())
+    db.add(member)
+    await db.commit()
+    await db.refresh(member)
+    return member
+
+/home/browser/projects/calculator/app/crud/settlement.py
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db.models import Expense, ExpenseSplit, EventMember
+
+async def get_settlements_by_event(db: AsyncSession, event_id: int):
+    # Получаем балансы
+    members_result = await db.execute(
+        select(EventMember).where(EventMember.event_id == event_id)
+    )
+    members = members_result.scalars().all()
+    
+    balances = []
+    for member in members:
+        paid_result = await db.execute(
+            select(func.sum(Expense.amount)).where(
+                Expense.event_id == event_id,
+                Expense.payer_id == member.id
+            )
+        )
+        paid = paid_result.scalar() or 0.0
+        
+        owed_result = await db.execute(
+            select(func.sum(ExpenseSplit.amount)).where(
+                ExpenseSplit.member_id == member.id
+            )
+        )
+        owed = owed_result.scalar() or 0.0
+        
+        balances.append({
+            "member_id": member.id,
+            "name": member.display_name,
+            "balance": float(paid - owed)
+        })
+    
+    # Простой алгоритм расчёта settlements
+    debtors = [b for b in balances if b["balance"] < 0]
+    creditors = [b for b in balances if b["balance"] > 0]
+    settlements = []
+    
+    i, j = 0, 0
+    while i < len(debtors) and j < len(creditors):
+        debt = -debtors[i]["balance"]
+        credit = creditors[j]["balance"]
+        amount = min(debt, credit)
+        
+        if amount > 0.01:
+            settlements.append({
+                "from_user": debtors[i]["name"],
+                "to_user": creditors[j]["name"],
+                "amount": round(amount, 2)
+            })
+        
+        debtors[i]["balance"] += amount
+        creditors[j]["balance"] -= amount
+        
+        if debtors[i]["balance"] >= -0.01:
+            i += 1
+        if creditors[j]["balance"] <= 0.01:
+            j += 1
+    
+    return settlements
+
+/home/browser/projects/calculator/app/crud/split.py
+from sqlalchemy import select, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db.models import ExpenseSplit
+
+async def get_splits(db: AsyncSession):
+    result = await db.execute(select(ExpenseSplit))
+    return result.scalars().all()
+
+async def get_splits_by_expense(db: AsyncSession, expense_id: int):
+    result = await db.execute(select(ExpenseSplit).where(ExpenseSplit.expense_id == expense_id))
+    return result.scalars().all()
+
+async def get_splits_by_event(db: AsyncSession, event_id: int):
+    result = await db.execute(
+        select(ExpenseSplit).join(ExpenseSplit.expense).where(ExpenseSplit.expense.has(event_id=event_id))
+    )
+    return result.scalars().all()
+
+async def delete_splits_by_expense(db: AsyncSession, expense_id: int):
+    await db.execute(delete(ExpenseSplit).where(ExpenseSplit.expense_id == expense_id))
+    await db.commit()
+
+async def delete_splits_by_event(db: AsyncSession, event_id: int):
+    splits = await get_splits_by_event(db, event_id)
+    for split in splits:
+        await db.delete(split)
+    await db.commit()
+
+async def create_split(db: AsyncSession, split_data):
+    split = ExpenseSplit(**split_data.model_dump())
+    db.add(split)
+    await db.commit()
+    await db.refresh(split)
+    return split
+
+/home/browser/projects/calculator/app/crud/user.py
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db.models import User
+
+async def get_user_by_username(db: AsyncSession, username: str):
+    result = await db.execute(
+        select(User).where(User.username == username)
+    )
+    return result.scalar_one_or_none()
+
+async def get_user_by_email(db: AsyncSession, email: str):
+    result = await db.execute(
+        select(User).where(User.email == email)
+    )
+    return result.scalar_one_or_none()
+
+async def get_user_by_id(db: AsyncSession, user_id: int):
+    result = await db.execute(
+        select(User).where(User.id == user_id)
+    )
+    return result.scalar_one_or_none()
+
+async def get_all_users(db: AsyncSession):
+    result = await db.execute(select(User))
+    return result.scalars().all()
+
+async def create_user(db: AsyncSession, email: str, username: str, hashed_password: str):
+    user = User(
+        email=email,
+        login=username,  # используем username как login
+        username=username,
+        hashed_password=hashed_password
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+/home/browser/projects/calculator/app/db/base.py
+from sqlalchemy.ext.declarative import declarative_base
+
+Base = declarative_base()
+
+/home/browser/projects/calculator/app/db/models.py
+from sqlalchemy import Column, Integer, String, ForeignKey, Float, DateTime, UniqueConstraint
+from sqlalchemy.sql import func
+from sqlalchemy.orm import relationship
+from app.db.base import Base
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True)
+    email = Column(String, unique=True, nullable=False)
+    login = Column(String, unique=True, nullable=False)
+    username = Column(String, nullable=False)
+    hashed_password = Column(String, nullable=False)
+
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class Event(Base):
+    __tablename__ = "events"
+
+    id = Column(Integer, primary_key=True)
+    title = Column(String, nullable=False)
+    owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    members = relationship("EventMember", backref="event")
+    expenses = relationship("Expense", backref="event")
+
+
+class Expense(Base):
+    __tablename__ = "expenses"
+
+    id = Column(Integer, primary_key=True)
+    event_id = Column(Integer, ForeignKey("events.id"), nullable=False)
+    payer_id = Column(Integer, ForeignKey("event_members.id"), nullable=False)
+    amount = Column(Float, nullable=False)
+    description = Column(String)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    splits = relationship("ExpenseSplit", backref="expense")
+
+
+class EventMember(Base):
+    __tablename__ = "event_members"
+
+    id = Column(Integer, primary_key=True)
+    event_id = Column(Integer, ForeignKey("events.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    display_name = Column(String, nullable=False)
+
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    user = relationship("User")
+    expenses_paid = relationship("Expense", backref="payer")
+
+    __table_args__ = (
+        UniqueConstraint("event_id", "display_name", name="uq_event_display_name"),
+    )
+
+
+class ExpenseSplit(Base):
+    __tablename__ = "expense_splits"
+
+    id = Column(Integer, primary_key=True)
+    expense_id = Column(Integer, ForeignKey("expenses.id"), nullable=False)
+    member_id = Column(Integer, ForeignKey("event_members.id"), nullable=False)
+    amount = Column(Float, nullable=False)
+
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("expense_id", "member_id", name="uq_expense_member"),
+    )
+
+/home/browser/projects/calculator/app/db/session.py
+from typing import AsyncGenerator
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+from app.core.config import settings
+
+engine = create_async_engine(settings.database_url_async, echo=True)
+
+AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
+
+async def get_session() -> AsyncGenerator[AsyncSession, None]:
+    async with AsyncSessionLocal() as session:
+        yield session
+
+# Алиас для обратной совместимости
+get_db = get_session
+
+/home/browser/projects/calculator/app/depends/auth.py
+from fastapi import Depends, HTTPException, status, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from jose import JWTError
+from app.core.security import decode_access_token
+from app.db.session import get_db
+from app.db.models import User
+
+async def get_current_user(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+    )
+    
+    # Получаем токен из cookie
+    access_token = request.cookies.get("access_token")
+    if not access_token:
+        raise credentials_exception
+    
+    payload = decode_access_token(access_token)
+    if payload is None:
+        raise credentials_exception
+    
+    user_id: int = payload.get("sub")
+    if user_id is None:
+        raise credentials_exception
+    
+    result = await db.execute(
+        select(User).where(User.id == int(user_id))
+    )
+    user = result.scalar_one_or_none()
+    
+    if user is None:
+        raise credentials_exception
+    
+    return user
+
+Authorization = get_current_user
+AuthorizationRefresh = get_current_user  # Для refresh будет отдельная логика
+
+/home/browser/projects/calculator/app/schemas/auth.py
+from fastapi import Depends, HTTPException, status, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from jose import JWTError
+from app.core.security import decode_access_token
+from app.db.session import get_db
+from app.db.models import User
+
+async def get_current_user(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+    )
+    
+    # Получаем токен из cookie
+    access_token = request.cookies.get("access_token")
+    if not access_token:
+        raise credentials_exception
+    
+    payload = decode_access_token(access_token)
+    if payload is None:
+        raise credentials_exception
+    
+    user_id: int = payload.get("sub")
+    if user_id is None:
+        raise credentials_exception
+    
+    result = await db.execute(
+        select(User).where(User.id == int(user_id))
+    )
+    user = result.scalar_one_or_none()
+    
+    if user is None:
+        raise credentials_exception
+    
+    return user
+
+Authorization = get_current_user
+AuthorizationRefresh = get_current_user  # Для refresh будет отдельная логика
+
+/home/browser/projects/calculator/app/schemas/balance.py
+from pydantic import BaseModel
+
+
+class BalanceItem(BaseModel):
+    member_id: int
+    name: str
+    paid: float
+    owed: float
+    balance: float
+
+
+class BalanceResponse(BaseModel):
+    event_id: int
+    balances: list[BalanceItem]
+
+/home/browser/projects/calculator/app/schemas/event.py
+from pydantic import BaseModel
+from typing import Optional
+
+class EventCreate(BaseModel):
+    title: str
+    owner_id: Optional[int] = None  # Теперь необязательный, будет браться из текущего пользователя
+
+class EventRead(BaseModel):
+    id: int
+    title: str
+    owner_id: int
+    
+    class Config:
+        from_attributes = True
+
+/home/browser/projects/calculator/app/schemas/expense.py
+from pydantic import BaseModel
+from typing import Optional
+from datetime import datetime
+
+
+class ExpenseCreate(BaseModel):
+    event_id: int
+    payer_id: int
+    amount: float
+    description: str | None = None
+
+
+class ExpenseRead(BaseModel):
+    id: int
+    event_id: int
+    payer_id: int
+    amount: float
+    description: str | None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ExpenseUpdate(BaseModel):
+    event_id: Optional[int] = None
+    payer_id: Optional[int] = None
+    amount: Optional[float] = None
+    description: Optional[str] = None
+
+/home/browser/projects/calculator/app/schemas/member.py
+from pydantic import BaseModel
+
+
+class MemberCreate(BaseModel):
+    event_id: int
+    user_id: int
+    display_name: str
+
+
+class MemberRead(BaseModel):
+    id: int
+    event_id: int
+    user_id: int
+    display_name: str
+
+    class Config:
+        from_attributes = True
+
+/home/browser/projects/calculator/app/schemas/settlement.py
+from pydantic import BaseModel
+
+
+class SettlementItem(BaseModel):
+    from_user: str
+    to_user: str
+    amount: float
+
+
+class SettlementResponse(BaseModel):
+    event_id: int
+    settlements: list[SettlementItem]
+
+/home/browser/projects/calculator/app/schemas/split.py
+from pydantic import BaseModel
+
+
+class SplitCreate(BaseModel):
+    expense_id: int
+    member_id: int
+    amount: float
+
+
+class SplitRead(BaseModel):
+    id: int
+    expense_id: int
+    member_id: int
+    amount: float
+
+    class Config:
+        from_attributes = True
+
+/home/browser/projects/calculator/app/schemas/user.py
+from pydantic import BaseModel, EmailStr
+from typing import Optional
+from datetime import datetime
+
+class UserCreate(BaseModel):
+    email: EmailStr  # <-- добавили обязательный email
+    username: str
+    password: str
+
+class UserResponse(BaseModel):
+    id: int
+    email: str
+    username: str
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True
+
+UserRead = UserResponse
+
+/home/browser/projects/calculator/app/services/balance.py
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.crud.member import get_event_members
+from app.crud.expense import get_expenses_by_event
+from app.crud.split import get_splits_by_expense
+
+
+async def calculate_event_balances_service(
+    session: AsyncSession,
+    event_id: int
+):
+    members = await get_event_members(session, event_id)
+
+    if not members:
+        raise ValueError("У события нет участников")
+    
+    balances = {
+        p.id: {
+            "name": p.display_name,
+            "paid": 0.0,
+            "owed": 0.0,
+            "balance": 0.0
+        }
+        for p in members
+    }
+
+    expenses = await get_expenses_by_event(session, event_id)
+
+    # вначале считаем всех
+    for expense in expenses:
+        # кто заплатил
+        balances[expense.payer_id]["paid"] += expense.amount
+
+        # Кому распределили
+        splits = await get_splits_by_expense(session, expense.id)
+
+        for split in splits:
+            balances[split.member_id]["owed"] += split.amount
+        
+    # Итоговый баланс:
+    for member_id in balances:
+        item = balances[member_id]
+        item["balance"] = round(item["paid"] - item["owed"], 2)
+        
+    return balances        
+
+/home/browser/projects/calculator/app/services/event.py
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.crud import event as event_crud
+from app.schemas.event import EventCreate
+
+async def create_event_service(db: AsyncSession, event_data: EventCreate):
+    return await event_crud.create_event(db, event_data)
+
+async def get_events_service(db: AsyncSession):
+    return await event_crud.get_events(db)
+
+async def get_event_service(db: AsyncSession, event_id: int):
+    return await event_crud.get_event_by_id(db, event_id)
+
+async def get_user_events_service(db: AsyncSession, user_id: int):
+    return await event_crud.get_events_by_user(db, user_id)
+
+async def update_event_service(db: AsyncSession, event_id: int, event_data: EventCreate):
+    return await event_crud.update_event(db, event_id, event_data)
+
+async def delete_event_service(db: AsyncSession, event_id: int):
+    return await event_crud.delete_event(db, event_id)
+
+/home/browser/projects/calculator/app/services/expense.py
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.crud import expense as expense_crud
+from app.schemas.expense import ExpenseCreate
+
+async def create_expense_service(db: AsyncSession, expense_data: ExpenseCreate):
+    return await expense_crud.create_expense(db, expense_data)
+
+async def get_expenses_service(db: AsyncSession):
+    return await expense_crud.get_expenses(db)
+
+async def get_event_expenses_service(db: AsyncSession, event_id: int):
+    return await expense_crud.get_expenses_by_event(db, event_id)
+
+/home/browser/projects/calculator/app/services/member.py
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.crud import member as member_crud
+from app.schemas.member import MemberCreate
+
+async def create_member_service(db: AsyncSession, member_data: MemberCreate):
+    return await member_crud.create_member(db, member_data)
+
+async def get_members_service(db: AsyncSession):
+    return await member_crud.get_members(db)
+
+async def get_event_members_service(db: AsyncSession, event_id: int):
+    return await member_crud.get_members_by_event(db, event_id)
+
+/home/browser/projects/calculator/app/services/settlement_service.py
+from typing import Dict, List
+
+
+def calculate_settlements(balances: Dict[int, dict]) -> List[dict]:
+    """
+    Превращает balances в список переводов:
+    кто -> кому -> сколько
+    """
+
+    creditors = []
+    debtors = []
+
+    # 1. Разделяем
+    for member_id, data in balances.items():
+        balance = round(data["balance"], 2)
+
+        if balance > 0:
+            creditors.append({
+                "id": member_id,
+                "name": data["name"],
+                "amount": balance
+            })
+        elif balance < 0:
+            debtors.append({
+                "id": member_id,
+                "name": data["name"],
+                "amount": -balance  # делаем положительным долг
+            })
+
+    # 2. Сортируем (для стабильности и красоты)
+    creditors.sort(key=lambda x: x["amount"], reverse=True)
+    debtors.sort(key=lambda x: x["amount"], reverse=True)
+
+    settlements = []
+
+    i = 0  # debtor index
+    j = 0  # creditor index
+
+    # 3. Гасим долги
+    while i < len(debtors) and j < len(creditors):
+
+        debtor = debtors[i]
+        creditor = creditors[j]
+
+        pay_amount = min(debtor["amount"], creditor["amount"])
+
+        settlements.append({
+            "from": debtor["name"],
+            "to": creditor["name"],
+            "amount": round(pay_amount, 2)
+        })
+
+        debtor["amount"] -= pay_amount
+        creditor["amount"] -= pay_amount
+
+        # двигаем указатели
+        if debtor["amount"] == 0:
+            i += 1
+        if creditor["amount"] == 0:
+            j += 1
+
+    return settlements
+
+/home/browser/projects/calculator/app/services/settlement.py
+# # !!!! ЭТОТ лишний уже, не нужен
+
+# from sqlalchemy.ext.asyncio import AsyncSession
+# from app.services.balance import calculate_event_balances_service
+
+
+# async def calculate_settlements_service(
+#     session: AsyncSession,
+#     event_id: int
+# ):
+#     balances = await calculate_event_balances_service(session, event_id)
+
+#     creditors = []
+#     debtors = []
+
+#     # 1. разделяем ВСЕХ сразу
+#     for data in balances.values():
+#         balance = round(data["balance"], 2)
+
+#         if balance > 0:
+#             creditors.append({
+#                 "name": data["name"],
+#                 "amount": balance
+#             })
+#         elif balance < 0:
+#             debtors.append({
+#                 "name": data["name"],
+#                 "amount": -balance
+#             })
+
+#     # 2. сортировка (очень желательно)
+#     creditors.sort(key=lambda x: x["amount"], reverse=True)
+#     debtors.sort(key=lambda x: x["amount"], reverse=True)
+
+#     settlements = []
+
+#     i = 0
+#     j = 0
+
+#     # 3. только теперь расчёт
+#     while i < len(debtors) and j < len(creditors):
+
+#         debtor = debtors[i]
+#         creditor = creditors[j]
+
+#         pay = min(debtor["amount"], creditor["amount"])
+
+#         settlements.append({
+#             "from": debtor["name"],
+#             "to": creditor["name"],
+#             "amount": round(pay, 2)
+#         })
+
+#         debtor["amount"] -= pay
+#         creditor["amount"] -= pay
+
+#         if debtor["amount"] == 0:
+#             i += 1
+#         if creditor["amount"] == 0:
+#             j += 1
+
+#     return settlements
+
+/home/browser/projects/calculator/app/services/split_rebuilder.py
+"""
+Пересчёт ExpenseSplit для события.
+
+Логика:
+- удаляем старые splits
+- заново распределяем расходы между текущими участниками события
+"""
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.crud.expense import get_expenses_by_event
+from app.crud.member import get_event_members
+
+from app.crud.split import delete_splits_by_event
+
+from app.schemas.split import SplitCreate
+
+from app.services.split import create_split_service
+
+
+async def rebuild_event_splits_service(
+    session: AsyncSession,
+    event_id: int
+):
+    # 1. Получаем участников
+    members = await get_event_members(
+        session,
+        event_id
+    )
+
+    if not members:
+        raise ValueError("У события нет участников")
+
+    # 2. Получаем расходы
+    expenses = await get_expenses_by_event(
+        session,
+        event_id
+    )
+
+    # 3. Удаляем старые splits
+    await delete_splits_by_event(
+        session,
+        event_id
+    )
+
+    # 4. Пересоздаём splits
+    for expense in expenses:
+
+        split_amount = round(
+            expense.amount / len(members),
+            2
+        )
+
+        for member in members:
+
+            split_data = SplitCreate(
+                expense_id=expense.id,
+                member_id=member.id,
+                amount=split_amount
+            )
+
+            await create_split_service(
+                session,
+                split_data
+            )
+
+/home/browser/projects/calculator/app/services/split.py
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.crud import split as split_crud
+from app.crud import expense as expense_crud
+from app.crud import member as member_crud
+
+from app.schemas.split import SplitCreate
+
+
+async def create_split_service(
+    session: AsyncSession,
+    data: SplitCreate
+):
+    expense = await expense_crud.get_expense(
+        session,
+        data.expense_id
+    )
+    if not expense:
+        raise ValueError("Расход не найден")
+    
+    member = await member_crud.get_member(
+        session,
+        data.member_id
+    )
+    if not member:
+        raise ValueError("Участник не найден")
+    
+    if member.event_id != expense.event_id:
+        raise ValueError("Участник не из этого события")
+    
+    return await split_crud.create_split(session, data)
+
+
+async def get_expense_splits_service(
+    session: AsyncSession,
+    expence_id: int
+):
+    return await split_crud.get_splits_by_expense(
+        session,
+        expence_id
+    )
+
+
+async def delete_split_service(
+    session: AsyncSession,
+    split_id: int
+):
+    return await split_crud.delete_split(
+        session,
+        split_id
+    )
+
+/home/browser/projects/calculator/app/services/user.py
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.crud.user import create_user, get_user_by_username
+from app.schemas.user import UserCreate
+from app.core.security import get_password_hash
+from fastapi import HTTPException, status
+
+async def create_user_service(db: AsyncSession, user_data: UserCreate):
+    # Проверяем существование пользователя по email или username
+    from sqlalchemy import select
+    from app.db.models import User
+    
+    result = await db.execute(
+        select(User).where((User.username == user_data.username) | (User.email == user_data.email))
+    )
+    existing = result.scalar_one_or_none()
+    
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username or email already registered"
+        )
+    
+    hashed_password = get_password_hash(user_data.password)
+    return await create_user(db, user_data.email, user_data.username, hashed_password)
+
+
+

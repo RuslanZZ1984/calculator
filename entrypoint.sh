@@ -1,7 +1,10 @@
 #!/bin/sh
+set -e
 
-# Применяем миграции
 alembic upgrade head
 
-# Запускаем приложение (используем порт из переменной Render $PORT)
-exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}
+if [ "$ENV" = "production" ]; then
+    exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
+else
+    exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}" --reload
+fi

@@ -5,3 +5,4 @@ __pycache__/
 .idea/
 .vscode/
 alembic/versions/__pycache__/
+postgres_data/

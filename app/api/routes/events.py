@@ -5,9 +5,8 @@ from typing import List
 from app.db.session import get_session
 from app.schemas.event import EventCreate, EventRead
 from app.services.event import create_event_service, get_events_service, get_event_service, get_user_events_service
-from app.crud.event import get_event_by_id
 from app.depends.auth import get_current_user
-from app.db.models import User, Event
+from app.db.models import User
 
 router = APIRouter(prefix="/events", tags=["Events"])
 

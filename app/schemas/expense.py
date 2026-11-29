@@ -1,7 +1,6 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from typing import Optional
 from datetime import datetime
-
 
 class ExpenseCreate(BaseModel):
     event_id: int
@@ -9,18 +8,15 @@ class ExpenseCreate(BaseModel):
     amount: float
     description: str | None = None
 
-
 class ExpenseRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     event_id: int
     payer_id: int
     amount: float
     description: str | None
     created_at: datetime
-
-    class Config:
-        from_attributes = True
-
 
 class ExpenseUpdate(BaseModel):
     event_id: Optional[int] = None

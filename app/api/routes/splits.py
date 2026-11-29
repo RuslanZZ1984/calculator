@@ -13,9 +13,9 @@ async def get_splits():
     return {"message": "Splits endpoint"}
 
 
-@router.post
+@router.post("/", response_model=SplitRead)
 async def create_split(
     data: SplitCreate,
-    session: AsyncSession = Depends(get_session)
+    session: AsyncSession = Depends(get_session),
 ):
     return await create_split_service(session, data)
